@@ -1,0 +1,16 @@
+# What oanet promises, each met by at least one case (clause{"ID"}).
+
+# it holds the vectors of openanet
+OANET-CONFORMANCE
+# two systems that have the same statements have the same of a matter, whatever was lost, repeated or turned round
+OANET-MATTER
+# one system is a network by itself: nothing has to be there to carry anything
+OANET-ALONE
+# an open task is passed on to who wants to hear of it, unchanged; as many deliveries as are taken are closed, the rest told
+OANET-TASKS
+# what subjects bring that nobody knows is held in one bound, shared by where it came from
+OANET-SHARES
+# a record is whole or seen not to be; what is private is told later and proved; what is false is overturned by whoever looks
+OANET-RECORD
+# a decision follows from its votes, one for each who answers, and keeps who said no
+OANET-GROUPS

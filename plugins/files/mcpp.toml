@@ -1,0 +1,29 @@
+# oanet-files (README.md): a plugin of openanet, one image for every system.
+[package]
+namespace   = "luban"
+name        = "oanet-files"
+version     = "0.1.0"
+description = "Whether files are there and are what is said: a criterion of openanet"
+license     = "Apache-2.0"
+repo        = "https://github.com/luban-os/oanet"
+
+[targets.oanet-files]
+kind = "shared"
+
+[build]
+sources = ["src/files.cppm", "src/provides.cpp"]
+
+[test]
+discover = ["tests/*.cpp"]
+
+[dependencies]
+nlohmann.json   = "3.12.0"
+luban.oself     = { git = "https://github.com/luban-os/oself.git", rev = "021bcca43762ed49e4ce838e67ad79884edcc129" }
+openkal-plugin  = "0.10.2"
+openlifa.openanet-criterion = { git = "https://github.com/openlifa/openanet.git", rev = "3e998d10903a2b382792d2edf4db66d3a0cccd57" }
+
+[target.'cfg(os = "openkal")']
+platform = "openkal-platform@0.34.1"
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.6"
