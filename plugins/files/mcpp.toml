@@ -11,7 +11,9 @@ repo        = "https://github.com/luban-os/oanet"
 kind = "shared"
 
 [build]
-sources = ["src/files.cppm", "src/provides.cpp"]
+sources     = ["src/files.cppm", "src/provides.cpp"]
+# It is named by its digest and handed out as one file, which has its libraries in it.
+cxx_runtime = "self-contained"
 
 [test]
 discover = ["tests/*.cpp"]
