@@ -165,12 +165,19 @@ bool lasts(std::string_view kind) {
     return kind == work || kind == attest || kind == charter;
 }
 
-// What came from others can be had from them again: it is there whole or not at all, and nobody waits until it is on the disk.
+// What can be had from others again: it is there whole or not at all, and nobody waits until it is on the disk.
 bool put(const fs::path& at, std::string_view text) {
     std::error_code ignored;
     fs::create_directories(at.parent_path(), ignored);
     const fs::path beside {at.string() + ".new"};
     return os::fs::write(beside, text) && os::fs::rename(beside, at);
+}
+// What somebody was told that it was taken, or that is one's own word: whoever said it forgets that they have to, and it is here after
+// the power was gone.
+bool put_to_stay(const fs::path& at, std::string_view text) {
+    std::error_code ignored;
+    const bool      anew = fs::create_directories(at.parent_path(), ignored);
+    return os::fs::write_atomic(at, text) && os::fs::sync(at.parent_path()) && (!anew || os::fs::sync(at.parent_path().parent_path()));
 }
 
 constexpr std::int64_t kSeen = std::chrono::milliseconds{std::chrono::days{14}}.count();    // what nobody answered is there for so long after its time
@@ -220,11 +227,9 @@ std::vector<Statement> Keeper::read(std::string_view part, std::string_view name
 }
 
 Outcome<void> Keeper::add(std::string_view part, std::string_view name, const Statement& what) {
-    const auto      at = file(part, name);
-    std::error_code ignored;
-    fs::create_directories(at.parent_path(), ignored);
-    auto text = os::fs::read(at).value_or(std::string{});
-    if (const auto wrote = os::fs::write_atomic(at, text += what.text()); !wrote) return no(std::format("{} cannot be written: {}", at.string(), wrote.error().message()));
+    const auto at   = file(part, name);
+    auto       text = os::fs::read(at).value_or(std::string{});
+    if (!put_to_stay(at, text += what.text())) return no(std::format("{} cannot be written", at.string()));
     return {};
 }
 
@@ -493,7 +498,7 @@ Outcome<Took> Keeper::take_in_matter(const Statement& s, std::string_view from) 
             std::string text;
             for (const auto& one : said)
                 if (!std::ranges::contains(gone, one.digest)) text += one.text();
-            if (!put(file(kMatters, s.in), text)) return no("it cannot be written");
+            if (!put_to_stay(file(kMatters, s.in), text)) return no("it cannot be written");
         }
     } else if (!is_open(propose) && s.from != propose.from && s.from != propose.to.front() && s.from != oself::text_in(propose.body, "arbiter")) {
         return no("whoever says it has no part in the matter");
@@ -586,7 +591,7 @@ std::size_t Keeper::learn(const wipublic::Place& place) {
             if (part == kAttests && text.size() >= bounds_.bytes) break;
             if (have.insert(s->digest).second) text += s->text(), ++anew;
         }
-        if (anew != 0 && put(at, text)) out += anew;
+        if (anew != 0 && put_to_stay(at, text)) out += anew;
     }
     for (const auto& [digest, text] : place.told)
         if (oself::sha256(text) == digest) static_cast<void>(put(file(kTold, digest), text));
