@@ -220,7 +220,7 @@ UTest Keeper__AnOpenTaskIsPassedOnAndTheFirstThatHoldIsTaken{"Keeper.AnOpenTaskI
 // Ten thousand subjects that came through one neighbour have that neighbour's share, of tasks and of deliveries.
 UTest Board__AThousandSubjectsOfOneNeighbourHaveItsShare{"Board.AThousandSubjectsOfOneNeighbourHaveItsShare", clause{"OANET-SHARES"}, [] {
     oanet::Shares shares{100};
-    for (int i = 0; i < 10; ++i) expect(!shares.put(std::format("honest {}", i), "neighbour"));
+    for (int i = 0; i < 10; ++i) expect(shares.put(std::format("honest {}", i), "neighbour").empty());
     for (int i = 0; i < 10'000; ++i) static_cast<void>(shares.put(std::format("made {}", i), "the one that brought them"));
     expect(eq(shares.size(), 100u) && eq(shares.size_of("neighbour"), 10u) && eq(shares.size_of("the one that brought them"), 90u));
     for (int i = 10; i < 60; ++i) static_cast<void>(shares.put(std::format("honest {}", i), "neighbour"));

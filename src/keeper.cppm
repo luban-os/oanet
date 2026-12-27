@@ -349,7 +349,7 @@ Outcome<Took> Keeper::take_in_matter(const Statement& s, std::string_view from) 
         const auto standing = matter(between(said, s.from), s.from, system_.now());
         if (s.kind == openanet::kind::deliver && standing.state == openanet::State::delivered) return no("one delivery of a subject is looked at, at a time");
         if (s.kind == openanet::kind::deliver)
-            if (const auto gone = deliveries_.put(std::format("{}/{}", s.in, s.from), std::string{from}); gone == std::format("{}/{}", s.in, s.from)) return no("there are as many deliveries as are looked at");
+            if (const auto one = std::format("{}/{}", s.in, s.from); std::ranges::contains(deliveries_.put(one, std::string{from}), one)) return no("there are as many deliveries as are looked at");
     } else if (!is_open(propose) && s.from != propose.from && s.from != propose.to.front() && s.from != oself::text_in(propose.body, "arbiter")) {
         return no("whoever says it has no part in the matter");
     }

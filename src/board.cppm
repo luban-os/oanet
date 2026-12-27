@@ -1,6 +1,5 @@
 // luban.oanet.board: what came from subjects that are not known here, open tasks and deliveries, held within one bound that
-// all of them share (openanet 4.4). What is over it is taken from whoever brought most: a thousand subjects that came through
-// one neighbour have that neighbour's share.
+// all of them share (openanet 4.4), as `Shares` of oself has it.
 export module luban.oanet.board;
 
 import std;
@@ -9,24 +8,7 @@ export import openanet;
 
 export namespace luban::oanet {
 
-// So many things, shared by where they came from.
-class Shares {
-public:
-    explicit Shares(std::size_t most) : most_(most) {}
-
-    // One more that came by `from`; gives the key of the one that had to go for it, which may be itself. One that is held
-    // already is the same one, by whomever it comes.
-    std::optional<std::string> put(std::string key, std::string from);
-    bool                       holds(std::string_view key) const { return by_.contains(key); }
-    void                       drop(std::string_view key);
-    std::size_t                size() const { return by_.size(); }
-    std::size_t                size_of(std::string_view from) const;
-
-private:
-    std::size_t                                               most_;
-    std::map<std::string, std::string, std::less<>>           by_;     // key -> from
-    std::map<std::string, std::vector<std::string>, std::less<>> of_;  // from -> its keys, the last one last
-};
+using oself::Shares;
 
 // The open tasks a system knows of.
 class Board {
@@ -57,37 +39,13 @@ module :private;
 
 namespace luban::oanet {
 
-std::optional<std::string> Shares::put(std::string key, std::string from) {
-    if (!by_.try_emplace(key, from).second) return std::nullopt;
-    of_[std::move(from)].push_back(std::move(key));
-    if (by_.size() <= most_) return std::nullopt;
-    const auto most = std::ranges::max_element(of_, {}, [](const auto& one) { return one.second.size(); });
-    auto       gone = most->second.back();
-    drop(gone);
-    return gone;
-}
-
-void Shares::drop(std::string_view key) {
-    const auto at = by_.find(key);
-    if (at == by_.end()) return;
-    auto& its = of_[at->second];
-    std::erase(its, key);
-    if (its.empty()) of_.erase(at->second);
-    by_.erase(at);
-}
-
-std::size_t Shares::size_of(std::string_view from) const {
-    const auto at = of_.find(from);
-    return at == of_.end() ? 0 : at->second.size();
-}
-
 bool Board::put(oself::Statement task, std::string from, std::int64_t now) {
     if (task.kind != openanet::kind::propose || !task.to.empty() || !task.until || *task.until <= now || !heard_.anew(task.digest, *task.until, now)) return false;
     const auto digest = task.digest;
     tasks_.emplace(digest, std::move(task));
     const auto gone = shares_.put(digest, std::move(from));
-    if (gone) tasks_.erase(*gone);
-    return gone != digest;
+    for (const auto& one : gone) tasks_.erase(one);
+    return !std::ranges::contains(gone, digest);
 }
 
 std::vector<const oself::Statement*> Board::of_class(std::span<const std::string> wanted, std::int64_t now) const {
