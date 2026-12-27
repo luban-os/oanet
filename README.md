@@ -38,7 +38,7 @@ keeper.record_of(reviewer);                 // what they did, and how each of it
 ## Build and test
 
 ```bash
-xlings install                          # the tools of .xlings.json
+xlings install                          # the tools of xlings.toml
 mcpp test                               # natively; in plugins/<name> for a plugin
 mcpp test --target x86_64-openkal       # the same tests as an ok image
 ```
