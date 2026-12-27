@@ -324,6 +324,37 @@ UTest Record__WhatTwoSignForEachOtherIsOverturnedByWhoeverLooks{"Record.WhatTwoS
     expect(eq(a.keeper->learn(b.keeper->place_of(one)), 3u) && a.keeper->record_of(one).works.front().standing == openanet::Standing::overturned) << "and their own system has it too";
 }};
 
+// A place is written by whoever likes: as much as it holds is read in its own time, and no more is kept than there is room for.
+UTest Record__WhatAPlaceHoldsHasABound{"Record.WhatAPlaceHoldsHasABound", clause{"OANET-RECORD"}, clause{"OANET-BOUND"}, [] {
+    World world;
+    auto &a = world.system("a"), &b = world.system("b", {.learnt = 200'000});
+    const auto ada = a.one("ada"), bea = a.one("bea"), own = b.one("own");
+    const Json body {{"what", "x"}, {"outcome", "completed"}, {"result", kResult}, {"criterion", nullptr}, {"environment", nullptr}};
+    const auto mine = digest_of(b.keeper->did(own, body, false, ""));
+    b.knows_of(a);
+    oanet::wipublic::Place large, small;
+    std::vector<std::string> before;
+    for (int n = 1; n <= 3000; ++n) {
+        auto work = body;
+        work["n"] = n;
+        auto made = a.sign(ada, {.kind = "work", .from = ada, .when = a.now(), .before = before, .body = work}).value();
+        before = {made.digest};
+        large.attests.push_back(a.sign(ada, {.kind = "attest", .from = ada, .when = a.now(), .body = {{"work", made.digest}, {"says", "redone"}, {"found", "pass"}}}).value());
+        large.works.push_back(std::move(made));
+    }
+    const auto began = std::chrono::steady_clock::now();
+    expect(eq(b.keeper->learn(large), 6000u) && eq(b.keeper->learn(large), 6000u)) << "more than there is room for: nothing of it stayed";
+    expect(b.keeper->record_of(ada).works.empty());
+    auto& c = world.system("c");
+    c.knows_of(a);
+    expect(eq(c.keeper->learn(large), 6000u) && eq(c.keeper->learn(large), 0u) && eq(c.keeper->record_of(ada).works.size(), 3000u) && c.keeper->record_of(ada).all);
+    expect(std::chrono::steady_clock::now() - began < std::chrono::seconds{60});
+    // What is of this system stays, with what is said of it; and there is room for others again.
+    small.works = {digest_of(a.keeper->did(bea, body, false, "")).empty() ? Statement{} : a.keeper->place_of(bea).works.front()};
+    small.attests = {a.sign(ada, {.kind = "attest", .from = ada, .when = a.now(), .body = {{"work", mine}, {"says", "seen"}}}).value()};
+    expect(eq(b.keeper->learn(small), 2u) && eq(b.keeper->record_of(bea).works.size(), 1u) && eq(b.keeper->place_of(own).attests.size(), 1u) && eq(b.keeper->record_of(own).works.size(), 1u));
+}};
+
 UTest Groups__ADecisionFollowsFromItsVotes{"Groups.ADecisionFollowsFromItsVotes", clause{"OANET-GROUPS"}, [] {
     World world;
     auto& a = world.system("a");

@@ -34,6 +34,7 @@ struct Bounds {
     std::size_t matter { 1000 };       // statements in one matter
     std::size_t words { 300 };         // statements to one subject that are of no matter, and how many bytes they are at most
     std::size_t bytes { 1 << 20 };
+    std::size_t learnt { std::size_t{64} << 20 };    // bytes of what others did, and of what is said of works
 };
 
 // What somebody says; whom it is to, and what it follows, is taken from the matter.
@@ -107,6 +108,7 @@ private:
     Outcome<Took>          take_in_matter(const Statement& s, std::string_view from);
     bool                   wants(const Statement& s);
     void                   pass_on(const Statement& task, std::string_view from);
+    void                   forget_most_of_others();
     void                   close_rest(std::string_view subject, const std::string& digest);
     std::string            answers(std::string_view subject) const;
 
@@ -482,21 +484,65 @@ std::size_t Keeper::learn(const wipublic::Place& place) {
         if (const auto one = brought.find(s.from); !known && one != brought.end()) known = one->second;
         return known && known->check(s.text(), system_.now());
     };
-    const auto keep = [&](std::string_view part, std::string_view name, const Statement& s) {
-        if (std::ranges::contains(read(part, name), s.digest, &Statement::digest) || !add(part, name, s)) return;
-        ++out;
-    };
+    // What is of one file is put there at once: a place holds as many as whoever made it wrote.
+    std::map<std::pair<std::string_view, std::string>, std::vector<const Statement*>> each;
+    const auto keep = [&](std::string_view part, std::string_view name, const Statement& s) { each[{part, std::string{name}}].push_back(&s); };
     for (const auto& w : place.works)
         // One of this system is kept as it was made here, and by nobody's word.
         if (w.kind == openanet::kind::work && !system_.is_here(w.from) && wipublic::reads(w) && good(w)) keep(kRecords, w.from, w);
     for (const auto& a : place.attests)
         if (const auto of = oself::text_in(a.body, "work"); a.kind == openanet::kind::attest && of && openself::is_digest(*of) && good(a)) keep(kAttests, *of, a);
+    for (const auto& [where, these] : each) {
+        const auto& [part, name] = where;
+        const auto            at = file(part, name);
+        std::set<std::string> have;
+        for (auto& s : read(part, name)) have.insert(std::move(s.digest));
+        std::string text = have.empty() ? std::string{} : os::fs::read(at).value_or(std::string{});
+        std::size_t anew = 0;
+        for (const auto* s : these)
+            if (have.insert(s->digest).second) text += s->text(), ++anew;
+        std::error_code ignored;
+        fs::create_directories(at.parent_path(), ignored);
+        if (anew != 0 && os::fs::write_atomic(at, text)) out += anew;
+    }
+    if (out != 0) forget_most_of_others();
     for (const auto& [digest, text] : place.told) {
         std::error_code ignored;
         fs::create_directories(root_ / kTold, ignored);
         if (oself::sha256(text) == digest) static_cast<void>(os::fs::write_atomic(file(kTold, digest), text));
     }
     return out;
+}
+
+// Whoever makes many subjects, each with much that it did, has this system keep no more than its bound: what nobody added to for
+// longest goes first. What those here did, and what is said of that, stays.
+void Keeper::forget_most_of_others() {
+    struct One {
+        fs::path           at;
+        fs::file_time_type last;
+        std::uintmax_t     size;
+    };
+    std::vector<One> all;
+    std::uintmax_t   bytes = 0;
+    std::set<std::string, std::less<>> own;    // the works of those here
+    std::error_code  none;
+    for (const auto part : {kRecords, kAttests})
+        for (const auto& one : fs::directory_iterator{root_ / part, none}) {
+            const auto name = one.path().filename().string();
+            if (part == kRecords && system_.is_here(name)) {
+                for (auto& w : read(kRecords, name)) own.insert(std::move(w.digest));
+                continue;
+            }
+            if (own.contains(name)) continue;
+            all.push_back({one.path(), one.last_write_time(none), one.file_size(none)});
+            bytes += all.back().size;
+        }
+    std::ranges::sort(all, {}, &One::last);
+    for (const auto& one : all) {
+        if (bytes <= bounds_.learnt) return;
+        fs::remove(one.at, none);
+        bytes -= one.size;
+    }
 }
 
 Keeper::Told Keeper::record_of(std::string_view subject) const {
@@ -508,13 +554,15 @@ Keeper::Told Keeper::record_of(std::string_view subject) const {
     out.all = record.all, out.split = record.split;
     const auto side = answers(subject);
     // Whose works this side attested: their word for it does not count (5.5).
-    std::vector<std::string> gave;
-    std::error_code          none;
+    std::vector<std::string>           gave;
+    std::set<std::string, std::less<>> attested;
+    std::error_code                    none;
     for (const auto& one : fs::directory_iterator{root_ / kAttests, none})
         for (const auto& a : read(kAttests, one.path().filename().string()))
-            if (answers(a.from) == side && oself::text_in(a.body, "says") != "seen")
-                for (const auto& other : fs::directory_iterator{root_ / kRecords, none})
-                    if (const auto name = other.path().filename().string(); name != subject && std::ranges::contains(read(kRecords, name), one.path().filename().string(), &Statement::digest)) gave.push_back(answers(name));
+            if (answers(a.from) == side && oself::text_in(a.body, "says") != "seen") attested.insert(one.path().filename().string());
+    if (!attested.empty())
+        for (const auto& other : fs::directory_iterator{root_ / kRecords, none})
+            if (const auto name = other.path().filename().string(); name != subject && std::ranges::any_of(read(kRecords, name), [&](const Statement& w) { return attested.contains(w.digest); })) gave.push_back(answers(name));
     for (const auto* w : record.works) {
         Json says = w->body;
         if (const auto text = tell(oself::text_in(w->body, "of").value_or(""))) says = wipublic::told(*w, *text).value_or(says);
