@@ -28,7 +28,7 @@ discover = ["tests/**/*.cpp"]
 nlohmann.json     = "3.12.0"
 mcpplibs.os       = "0.4.24"
 openlifa.openanet = { git = "https://github.com/openlifa/openanet.git", rev = "3e998d10903a2b382792d2edf4db66d3a0cccd57" }
-luban.oself       = { git = "https://github.com/luban-os/oself.git", rev = "9692f0bb802d0d3d6e44ddfb6fb942e8942e7f55" }
+luban.oself       = { git = "https://github.com/luban-os/oself.git", rev = "182b80eec5c0a6e6aac0c30a9ed057c7c312baef" }
 
 # openkal is the only system interface; the implementation is chosen by the target, and an ok image
 # (`<arch>-openkal`) gets its own from its platform.
