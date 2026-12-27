@@ -32,6 +32,8 @@ struct Bounds {
     std::size_t tasks { 1000 };        // open tasks that are known
     std::size_t deliveries { 100 };    // of subjects that are not known here, to look at
     std::size_t matter { 1000 };       // statements in one matter
+    std::size_t words { 300 };         // statements to one subject that are of no matter, and how many bytes they are at most
+    std::size_t bytes { 1 << 20 };
 };
 
 // What somebody says; whom it is to, and what it follows, is taken from the matter.
@@ -67,6 +69,10 @@ public:
     // All that was said in one; empty: there is none.
     std::vector<Statement> said_in(std::string_view digest) const;
 
+    // What was said to a subject, and by it, that began no matter and is not one of its steps: the earliest first. As many as are
+    // kept: where there are more, the first of the neighbour that brought most is gone.
+    std::vector<Statement> words(std::string_view subject) const;
+
     // The open tasks that are known, of a class.
     std::vector<Statement> tasks(std::span<const std::string> wanted) const;
 
@@ -96,6 +102,7 @@ private:
     std::filesystem::path  file(std::string_view part, std::string_view name) const;
     std::vector<Statement> read(std::string_view part, std::string_view name) const;
     Outcome<void>          add(std::string_view part, std::string_view name, const Statement& what);
+    Outcome<void>          keep(std::string_view subject, const Statement& what, std::string_view from);
     std::vector<Statement> between(std::span<const Statement> said, std::string_view taker) const;
     Outcome<Took>          take_in_matter(const Statement& s, std::string_view from);
     bool                   wants(const Statement& s);
@@ -126,7 +133,7 @@ namespace {
 namespace fs = std::filesystem;
 namespace os = mcpplibs::os;
 
-constexpr std::string_view kMatters = "matters", kRecords = "records", kAttests = "attests", kTold = "told", kOffers = "offers", kHears = "hears";
+constexpr std::string_view kMatters = "matters", kRecords = "records", kAttests = "attests", kTold = "told", kOffers = "offers", kHears = "hears", kWords = "words";
 
 bool is_of_a_matter(std::string_view kind) {
     using namespace openanet::kind;
@@ -178,6 +185,50 @@ Outcome<void> Keeper::add(std::string_view part, std::string_view name, const St
     auto text = os::fs::read(at).value_or(std::string{});
     if (const auto wrote = os::fs::write_atomic(at, text += what.text()); !wrote) return no(std::format("{} cannot be written: {}", at.string(), wrote.error().message()));
     return {};
+}
+
+// Beneath each subject one file for each neighbour: whoever brings much has what it brought before go for it.
+Outcome<void> Keeper::keep(std::string_view subject, const Statement& what, std::string_view from) {
+    const auto part = std::format("{}/{}", kWords, subject);
+    if (const auto kept = add(part, openself::is_name(from) ? from : std::string_view{"here"}, what); !kept) return kept;
+    struct Brought {
+        std::vector<Statement>   all;
+        std::vector<std::size_t> sizes;
+        std::size_t              gone { 0 }, bytes { 0 };
+    };
+    std::map<std::string, Brought> each;
+    std::size_t                    count = 0, bytes = 0;
+    std::error_code                none;
+    for (const auto& one : fs::directory_iterator{root_ / part, none}) {
+        auto& of = each[one.path().filename().string()];
+        of.all   = read(part, one.path().filename().string());
+        for (const auto& s : of.all) of.sizes.push_back(s.text().size()), of.bytes += of.sizes.back();
+        count += of.all.size(), bytes += of.bytes;
+    }
+    while (count > bounds_.words || bytes > bounds_.bytes) {
+        const auto left = [&](const auto& one) { return bytes > bounds_.bytes ? one.second.bytes : one.second.all.size() - one.second.gone; };
+        auto&      most = std::ranges::max_element(each, {}, left)->second;
+        const auto size = most.sizes[most.gone++];
+        most.bytes -= size, bytes -= size, --count;
+    }
+    for (const auto& [name, of] : each) {
+        if (of.gone == 0) continue;
+        std::string text;
+        for (const auto& s : of.all | std::views::drop(of.gone)) text += s.text();
+        if (const auto wrote = os::fs::write_atomic(file(part, name), text); !wrote) return no(wrote.error().message());
+    }
+    return {};
+}
+
+std::vector<Statement> Keeper::words(std::string_view subject) const {
+    const std::scoped_lock held{lock_};
+    std::vector<Statement> out;
+    if (!openself::is_name(subject)) return out;
+    const auto      part = std::format("{}/{}", kWords, subject);
+    std::error_code none;
+    for (const auto& one : fs::directory_iterator{root_ / part, none}) out.append_range(read(part, one.path().filename().string()));
+    std::ranges::sort(out, {}, [](const Statement& s) { return std::pair{s.when, s.digest}; });
+    return out;
 }
 
 std::string Keeper::answers(std::string_view subject) const {
@@ -263,6 +314,12 @@ Outcome<Statement> Keeper::say(std::string_view subject, Says what) {
         if (made->kind != openanet::kind::propose && !os::fs::read(file(kMatters, matter)))
             if (const auto kept = add(kMatters, matter, said.front()); !kept) return std::unexpected(kept.error());
         if (const auto kept = add(kMatters, matter, *made); !kept) return std::unexpected(kept.error());
+    } else {
+        auto theirs = made->to;
+        theirs.push_back(made->from);
+        for (const auto& one : theirs)
+            if (system_.is_here(one))
+                if (const auto kept = keep(one, *made, {}); !kept) return std::unexpected(kept.error());
     }
     if (is_open(*made)) {
         static_cast<void>(board_.put(*made, {}, now));
@@ -332,6 +389,10 @@ Outcome<Took> Keeper::take(std::string_view text, std::string_view from) {
         fs::create_directories(root_ / kHears, ignored);
         static_cast<void>(os::fs::write_atomic(file(kHears, s->from), s->text()));
         return Took::anew;
+    } else {
+        for (const auto& to : s->to)
+            if (system_.is_here(to))
+                if (const auto kept = keep(to, *s, from); !kept) return std::unexpected(kept.error());
     }
     for (const auto& to : s->to)
         if (system_.is_here(to)) system_.came(to, *s);

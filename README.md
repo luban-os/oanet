@@ -12,6 +12,7 @@ namespace oanet = luban::oanet;
 
 oanet::Keeper keeper{directory, system};    // `system` signs, knows who is who, and takes letters to the post
 auto asked = keeper.say(dev, {.kind = "propose", .to = {reviewer}, .body = {{"what", "look at the reader"}}});
+keeper.words(reviewer);                     // what was said to them that is of no matter
 keeper.matters(dev);                        // proposed, working, delivered, … or `unknown`, where nobody can tell
 keeper.record_of(reviewer);                 // what they did, and how each of it stands
 ```
@@ -22,7 +23,7 @@ keeper.record_of(reviewer);                 // what they did, and how each of it
 | `luban.oanet.wipublic` | work in public: whether a record is whole, how a work stands, who does it again; alone, if wanted |
 | `luban.oanet.groups` | what follows from the votes on a motion |
 | `luban.oanet.board` | open tasks and deliveries of strangers, held in one bound that is shared by where they came from |
-| `luban.oanet.keeper` | all of it kept beneath one directory, for the subjects of one system |
+| `luban.oanet.keeper` | all of it, and what was said beside it, kept beneath one directory for the subjects of one system |
 
 | Plugin | One image for every system |
 |---|---|

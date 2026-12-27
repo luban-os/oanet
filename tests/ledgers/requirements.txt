@@ -6,6 +6,8 @@ OANET-CONFORMANCE
 OANET-MATTER
 # one system is a network by itself: nothing has to be there to carry anything
 OANET-ALONE
+# a word that is of no matter is kept for whoever it was to, within a bound that whoever says much fills for themselves
+OANET-WORDS
 # an open task is passed on to who wants to hear of it, unchanged; as many deliveries as are taken are closed, the rest told
 OANET-TASKS
 # what subjects bring that nobody knows is held in one bound, shared by where it came from

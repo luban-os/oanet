@@ -161,6 +161,36 @@ UTest Keeper__OneSystemIsANetwork{"Keeper.OneSystemIsANetwork", clause{"OANET-AL
     expect(eq(a.keeper->record_of(other).works.size(), 1u)) << "what it did here is in its record before it knows anybody";
 }};
 
+// A word that is of no matter is there for whoever it was to when they look, however long that takes; and nobody who says
+// much keeps the words of others out.
+UTest Keeper__WhatWasSaidIsThereForWhoeverItWasTo{"Keeper.WhatWasSaidIsThereForWhoeverItWasTo", clause{"OANET-WORDS"}, [] {
+    World world;
+    auto &a = world.system("a"), &loud = world.system("loud"), &b = world.system("b", {.words = 12, .bytes = 6000});
+    const auto one = a.one("one"), noisy = loud.one("noisy"), other = b.one("other"), third = b.one("third");
+    b.knows_of(a), b.knows_of(loud), a.knows_of(b), loud.knows_of(b);
+    const auto says = [](const Statement& s) { return oself::text_in(s.body, "text").value_or(""); };
+    expect(a.keeper->say(one, {.kind = "say", .to = {other}, .body = {{"text", "are you there"}}}).has_value());
+    world.arrive();
+    const auto had = b.keeper->words(other);
+    expect(fatal(eq(had.size(), 1u) && eq(says(had.front()), "are you there") && had.front().from == one));
+    expect(eq(a.keeper->words(one).size(), 1u) && b.keeper->words(third).empty() && b.keeper->matters().empty()) << "by whoever said it as well, and by nobody else";
+    expect(oanet::Keeper(b.root, b).words(other).size() == 1u) << "another program finds it";
+    // Two of one system: each has it, and it went nowhere.
+    expect(b.keeper->say(third, {.kind = "say", .in = had.front().digest, .to = {other}, .body = {{"text", "it is for you"}}}).has_value());
+    expect(eq(b.keeper->words(other).size(), 2u) && eq(b.keeper->words(third).size(), 1u) && world.on_the_way.empty());
+    // By number, and by size: what goes is of whoever brought most.
+    for (int i = 0; i < 40; ++i) static_cast<void>(loud.keeper->say(noisy, {.kind = "say", .to = {other}, .body = {{"text", std::to_string(i)}}}));
+    world.arrive();
+    auto left = b.keeper->words(other);
+    expect(eq(left.size(), 12u) && eq(says(left.front()), "are you there") && eq(says(left[1]), "it is for you") && eq(says(left.back()), "39"));
+    for (int i = 0; i < 4; ++i) static_cast<void>(loud.keeper->say(noisy, {.kind = "say", .to = {other}, .body = {{"text", std::string(3000, 'x')}}}));
+    world.arrive();
+    left = b.keeper->words(other);
+    std::size_t bytes = 0;
+    for (const auto& s : left) bytes += s.text().size();
+    expect(le(bytes, 6000u) && eq(says(left.front()), "are you there") && eq(says(left[1]), "it is for you") && eq(says(left.back()).size(), 3000u)) << bytes;
+}};
+
 UTest Keeper__WhatIsLostRepeatedOrTurnedRoundIsNoOtherMatter{"Keeper.WhatIsLostRepeatedOrTurnedRoundIsNoOtherMatter", clause{"OANET-MATTER"}, [] {
     World world;
     auto &a = world.system("a"), &b = world.system("b");
