@@ -271,6 +271,67 @@ UTest Board__AThousandSubjectsOfOneNeighbourHaveItsShare{"Board.AThousandSubject
     expect(eq(known.size(), 50u) && std::ranges::contains(known, own, &Statement::digest));
 }};
 
+// Whoever writes to a system fills what there is for those it came by, and keeps nobody else from being heard: not whoever gives a
+// task, not the others who take it, not those who ask for something.
+UTest Keeper__WhoeverSaysMuchFillsTheirOwnShare{"Keeper.WhoeverSaysMuchFillsTheirOwnShare", clause{"OANET-SHARES"}, clause{"OANET-BOUND"}, [] {
+    World world;
+    auto &a = world.system("a", {.asked = 10, .hears = 10, .matter = 40}), &b = world.system("b");
+    const auto giver = a.one("giver"), loud = b.one("loud"), other = b.one("other"), third = b.one("third");
+    a.knows_of(b), b.knows_of(a);
+    const auto says = [&](const std::string& from, Statement s, std::string_view by) {
+        s.from = from, s.when = world.time++;
+        if (!s.until) s.until = world.time + kHour;
+        const auto made = b.sign(from, std::move(s)).value();
+        return std::pair{made.digest, a.keeper->take(made.text(), by)};
+    };
+    const auto task = digest_of(a.keeper->say(giver, {.kind = "propose", .body = {{"what", "fix it"}}}));
+    expect(says(other, {.kind = "accept", .to = {giver}, .in = task}, "a quiet one").second.has_value());
+    for (int i = 0; i < 200; ++i) static_cast<void>(says(loud, {.kind = "report", .to = {giver}, .in = task, .body = {{"state", "working"}, {"n", i}}}, "a loud one"));
+    expect(a.keeper->said_in(task).size() <= 21) << a.keeper->said_in(task).size();
+    expect(says(other, {.kind = "deliver", .to = {giver}, .in = task, .parts = {{"branch", 10, kResult}}}, "a quiet one").second.has_value()) << "there is room for another";
+    expect(a.with(task, other).state == State::delivered && a.keeper->say(giver, {.kind = "close", .in = task, .to = {other}, .body = {{"outcome", "accepted"}}}).has_value());
+
+    // What nobody answered goes for what comes; what somebody here said a word to stays, and so does what those here ask of others.
+    const auto own   = digest_of(a.keeper->say(giver, {.kind = "propose", .to = {third}, .body = {{"what", "own"}}}));
+    const auto first = says(other, {.kind = "propose", .to = {giver}, .body = {{"what", "please"}}}, "a loud one").first;
+    expect(a.keeper->say(giver, {.kind = "accept", .in = first}).has_value());
+    const auto quiet = says(third, {.kind = "propose", .to = {giver}, .body = {{"what", "please too"}}}, "a quiet one").first;
+    for (int i = 0; i < 50; ++i) static_cast<void>(says(loud, {.kind = "propose", .to = {giver}, .body = {{"what", i}}}, "a loud one"));
+    const auto matters = [&] { return std::set<std::string>{std::from_range, a.keeper->matters() | std::views::transform(&oanet::Keeper::Line::digest)}; };
+    expect(eq(matters().size(), 13u)) << "the task, two that go on, and ten that nobody answered";
+    for (const auto& one : {task, own, first, quiet}) expect(matters().contains(one));
+    // One that starts again has the same bound, and what is long over goes.
+    a.keeper.emplace(a.root, a, oanet::Bounds{.asked = 10, .hears = 10, .matter = 40});
+    static_cast<void>(says(loud, {.kind = "propose", .to = {giver}, .body = {{"what", "one more"}}}, "a loud one"));
+    expect(eq(matters().size(), 13u));
+    world.time += 15 * 24 * kHour;
+    a.keeper->forget_old();
+    expect(matters() == std::set{task, own, first});
+
+    // Who wants to hear of a class does as long as they said; a thousand who do share one bound, and what is no class is none.
+    const auto wants = [&](const std::string& who, Json classes, std::string_view by) { static_cast<void>(says(who, {.kind = "say", .to = {giver}, .body = {{"hears", std::move(classes)}}}, by)); };
+    const auto told  = [&](Json classes) {
+        world.on_the_way.clear();
+        static_cast<void>(a.keeper->say(giver, {.kind = "propose", .body = {{"what", world.time}, {"class", std::move(classes)}}}));
+        return std::set<std::string>{std::from_range, world.on_the_way | std::views::transform(&Letter::to)};
+    };
+    expect(told({"music"}).contains(other)) << "one with whom there is a matter";
+    static_cast<void>(says(other, {.kind = "withdraw", .to = {giver}, .in = first}, "a quiet one"));
+    wants(loud, Json::array({"music", 7, Json::array(), Json::object()}), "a loud one");
+    wants(third, Json::array({Json::array({"code"})}), "a quiet one");
+    for (std::uint32_t i = 0; i < 50; ++i) {
+        const auto made = somebody(5000 + i, world.time, "made", {});
+        a.knows.emplace(made.line.name(), made.known);
+        static_cast<void>(a.keeper->take(oself::signed_by({.kind = "say", .from = made.line.name(), .to = {giver}, .when = world.time, .until = world.time + kHour, .body = {{"hears", Json::array({Json::array({"code"})})}}}, made.key)->text(), "a loud one"));
+    }
+    std::error_code none;
+    expect(eq(std::ranges::distance(fs::directory_iterator{a.root / "hears", none}), 10));
+    expect(told({"code"}).contains(third) && !fs::exists(a.root / "hears" / loud));
+    world.time += 2 * kHour;
+    a.keeper->forget_old();
+    expect(std::ranges::distance(fs::directory_iterator{a.root / "hears", none}) == 0) << "what they said is over";
+}};
+
 UTest Record__APrivateWorkIsToldLaterAndNotBefore{"Record.APrivateWorkIsToldLaterAndNotBefore", clause{"OANET-RECORD"}, [] {
     World world;
     auto &a = world.system("a"), &b = world.system("b");
@@ -349,6 +410,8 @@ UTest Record__WhatAPlaceHoldsHasABound{"Record.WhatAPlaceHoldsHasABound", clause
     c.knows_of(a);
     expect(eq(c.keeper->learn(large), 6000u) && eq(c.keeper->learn(large), 0u) && eq(c.keeper->record_of(ada).works.size(), 3000u) && c.keeper->record_of(ada).all);
     expect(std::chrono::steady_clock::now() - began < std::chrono::seconds{60});
+    // What a private work names is a digest, or nothing is looked for.
+    expect(!b.keeper->tell("/dev/zero") && !b.keeper->tell("../matters"));
     // What is of this system stays, with what is said of it; and there is room for others again.
     small.works = {digest_of(a.keeper->did(bea, body, false, "")).empty() ? Statement{} : a.keeper->place_of(bea).works.front()};
     small.attests = {a.sign(ada, {.kind = "attest", .from = ada, .when = a.now(), .body = {{"work", mine}, {"says", "seen"}}}).value()};

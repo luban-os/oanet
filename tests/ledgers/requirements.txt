@@ -14,5 +14,7 @@ OANET-TASKS
 OANET-SHARES
 # a record is whole or seen not to be; what is private is told later and proved; what is false is overturned by whoever looks
 OANET-RECORD
+# what others write, however much of it and whatever it names, fills no more than its room and is read in its own time
+OANET-BOUND
 # a decision follows from its votes, one for each who answers, and keeps who said no
 OANET-GROUPS

@@ -31,7 +31,9 @@ public:
 struct Bounds {
     std::size_t tasks { 1000 };        // open tasks that are known
     std::size_t deliveries { 100 };    // of subjects that are not known here, to look at
-    std::size_t matter { 1000 };       // statements in one matter
+    std::size_t asked { 300 };         // proposals to those here that none of them said a word to
+    std::size_t hears { 1000 };        // subjects that want to hear of a class
+    std::size_t matter { 1000 };       // statements in one matter; of an open task half of them by whoever does not give it
     std::size_t words { 300 };         // statements to one subject that are of no matter, and how many bytes they are at most
     std::size_t bytes { 1 << 20 };
     std::size_t learnt { std::size_t{64} << 20 };    // bytes of what others did, and of what is said of works
@@ -106,7 +108,15 @@ private:
     Outcome<void>          keep(std::string_view subject, const Statement& what, std::string_view from);
     std::vector<Statement> between(std::span<const Statement> said, std::string_view taker) const;
     Outcome<Took>          take_in_matter(const Statement& s, std::string_view from);
-    bool                   wants(const Statement& s);
+    // What nobody here answered, or nobody here gave, shared by the neighbours it came by. Who brought what is there when it is
+    // first asked for is not known: all of that shares what one has.
+    struct Held {
+        Shares                                         shares;
+        std::map<std::string, std::int64_t, std::less<>> until;    // of proposals: when their time is over
+    };
+    Held&                  asked();
+    Outcome<void>          take_proposal(const Statement& s, std::string_view from);
+    void                   wants(const Statement& s, std::string_view from);
     void                   pass_on(const Statement& task, std::string_view from);
     void                   forget_most_of_others();
     void                   close_rest(std::string_view subject, const std::string& digest);
@@ -119,7 +129,14 @@ private:
     Board                        board_;
     Shares                       deliveries_;    // of those that are not known here
     oself::Heard                 heard_;
-    std::map<Name, std::vector<std::vector<std::string>>, std::less<>> hears_;    // which classes somebody wants to hear of
+    std::optional<Held>          asked_;         // proposals to those here
+    std::map<std::string, Held, std::less<>> of_others_;    // of each open task: what is said in it by whoever does not give it
+    struct Wants {
+        std::vector<std::vector<std::string>> classes;
+        std::int64_t                          when { 0 }, until { 0 };
+    };
+    std::map<Name, Wants, std::less<>> hears_;    // which classes somebody wants to hear of
+    Shares                       wanting_;
 };
 
 }  // namespace luban::oanet
@@ -148,28 +165,50 @@ bool lasts(std::string_view kind) {
     return kind == work || kind == attest || kind == charter;
 }
 
+// What came from others can be had from them again: it is there whole or not at all, and nobody waits until it is on the disk.
+bool put(const fs::path& at, std::string_view text) {
+    std::error_code ignored;
+    fs::create_directories(at.parent_path(), ignored);
+    const fs::path beside {at.string() + ".new"};
+    return os::fs::write(beside, text) && os::fs::rename(beside, at);
+}
+
+constexpr std::int64_t kSeen = std::chrono::milliseconds{std::chrono::days{14}}.count();    // what nobody answered is there for so long after its time
+constexpr std::size_t  kLeast = 4096;                                                        // what a file takes, however little is in it
+
 std::unexpected<std::string> no(std::string why) { return std::unexpected(std::move(why)); }
 
 }  // namespace
 
 Keeper::Keeper(fs::path root, System& system, Bounds bounds)
-    : root_(std::move(root)), system_(system), bounds_(bounds), board_(bounds.tasks), deliveries_(bounds.deliveries) {
+    : root_(std::move(root)), system_(system), bounds_(bounds), board_(bounds.tasks), deliveries_(bounds.deliveries), wanting_(bounds.hears) {
     // The open tasks it knew; who brought them is forgotten, and all of them share what one has.
     for (auto& task : read(kOffers, "known")) static_cast<void>(board_.put(std::move(task), {}, system_.now()));
     std::error_code none;
-    for (const auto& one : fs::directory_iterator{root_ / kHears, none})
-        for (const auto& s : read(kHears, one.path().filename().string())) wants(s);
+    for (const auto& one : fs::directory_iterator{root_ / kHears, none} | std::views::transform([](const auto& it) { return it.path().filename().string(); }) | std::ranges::to<std::vector>())
+        for (const auto& s : read(kHears, one)) wants(s, {});
 }
 
-// Which classes somebody wants to hear of (4.3); whether that is what the statement says.
-bool Keeper::wants(const Statement& s) {
-    const auto wants = s.body.find("hears");
-    if (s.kind != openanet::kind::say || wants == s.body.end() || !wants->is_array()) return false;
-    std::vector<std::vector<std::string>> classes;
-    for (const auto& one : *wants | std::views::take(100)) classes.push_back(class_of({{"class", one}}));
-    if (classes.empty()) hears_.erase(s.from);
-    else hears_[s.from] = std::move(classes);
-    return true;
+// Which classes somebody wants to hear of (4.3), for as long as the statement says; what is no class is none.
+void Keeper::wants(const Statement& s, std::string_view from) {
+    const auto      all    = s.body.value("hears", Json{});
+    const auto      forget = [&](const std::string& who) {
+        std::error_code none;
+        hears_.erase(who);
+        wanting_.drop(who);
+        fs::remove(file(kHears, who), none);
+    };
+    if (const auto last = hears_.find(s.from); !all.is_array() || (last != hears_.end() && last->second.when > s.when)) return;
+    if (all.empty() || s.until.value_or(0) <= system_.now()) return forget(s.from);
+    Wants is {.classes = {}, .when = s.when, .until = *s.until};
+    for (const auto& one : all | std::views::take(100))
+        if (auto named = class_of({{"class", one}}); !named.empty()) is.classes.push_back(std::move(named));
+    if (is.classes.empty()) return;
+    const auto gone = wanting_.put(s.from, std::string{from});
+    for (const auto& one : gone) forget(one);
+    if (std::ranges::contains(gone, s.from)) return;
+    hears_[s.from] = std::move(is);
+    if (!from.empty()) static_cast<void>(put(file(kHears, s.from), s.text()));
 }
 
 fs::path Keeper::file(std::string_view part, std::string_view name) const { return root_ / part / name; }
@@ -313,6 +352,7 @@ Outcome<Statement> Keeper::say(std::string_view subject, Says what) {
     if (!made) return no("it cannot be signed now");
     if (made->kind == openanet::kind::propose || is_of_a_matter(made->kind)) {
         const auto& matter = made->kind == openanet::kind::propose ? made->digest : made->in;
+        if (asked_) asked_->shares.drop(matter), asked_->until.erase(matter);    // it is answered
         if (made->kind != openanet::kind::propose && !os::fs::read(file(kMatters, matter)))
             if (const auto kept = add(kMatters, matter, said.front()); !kept) return std::unexpected(kept.error());
         if (const auto kept = add(kMatters, matter, *made); !kept) return std::unexpected(kept.error());
@@ -358,8 +398,8 @@ void Keeper::close_rest(std::string_view subject, const std::string& digest) {
 void Keeper::pass_on(const Statement& task, std::string_view from) {
     std::set<Name> to;
     const auto     is = class_of(task.body);
-    for (const auto& [who, classes] : hears_)
-        if (std::ranges::any_of(classes, [&](const auto& wanted) { return within(is, wanted); })) to.insert(who);
+    for (const auto& [who, wants] : hears_)
+        if (std::ranges::any_of(wants.classes, [&](const auto& wanted) { return within(is, wanted); })) to.insert(who);
     for (const auto& line : matters())
         if (!line.with.empty() && !system_.is_here(line.with)) to.insert(line.with);
     for (const auto& one : {std::string{from}, task.from}) to.erase(one);
@@ -374,6 +414,7 @@ Outcome<Took> Keeper::take(std::string_view text, std::string_view from) {
     const auto known = system_.known(s->from);
     if (!known) return no(std::string{openself::name_of(openself::Fault::author)});
     if (const auto good = known->check(text, now); !good) return no(std::string{openself::name_of(good.error())});
+    if (!s->until && !lasts(s->kind)) return no("it does not say until when it is good");
     if (s->until && !heard_.anew(s->digest, *s->until, now)) return Took::again;
     if (is_open(*s)) {
         if (!s->until || !board_.put(*s, std::string{from}, now)) return Took::again;
@@ -383,13 +424,11 @@ Outcome<Took> Keeper::take(std::string_view text, std::string_view from) {
     if (s->kind == openanet::kind::work || s->kind == openanet::kind::attest) return learn({.works = {*s}, .attests = {*s}}) > 0 ? Outcome<Took>{Took::anew} : Outcome<Took>{Took::again};
     if (std::ranges::none_of(s->to, [&](const Name& to) { return system_.is_here(to); })) return no("it is to nobody here");
     if (s->kind == openanet::kind::propose) {
-        if (const auto kept = add(kMatters, s->digest, *s); !kept) return std::unexpected(kept.error());
+        if (const auto kept = take_proposal(*s, from); !kept) return std::unexpected(kept.error());
     } else if (is_of_a_matter(s->kind)) {
         if (auto taken = take_in_matter(*s, from); !taken || *taken == Took::again) return taken;
-    } else if (wants(*s)) {
-        std::error_code ignored;
-        fs::create_directories(root_ / kHears, ignored);
-        static_cast<void>(os::fs::write_atomic(file(kHears, s->from), s->text()));
+    } else if (const auto hears = s->body.find("hears"); s->kind == openanet::kind::say && hears != s->body.end() && hears->is_array()) {
+        wants(*s, from.empty() ? std::string_view{"nobody"} : from);
         return Took::anew;
     } else {
         for (const auto& to : s->to)
@@ -399,6 +438,33 @@ Outcome<Took> Keeper::take(std::string_view text, std::string_view from) {
     for (const auto& to : s->to)
         if (system_.is_here(to)) system_.came(to, *s);
     return Took::anew;
+}
+
+Keeper::Held& Keeper::asked() {
+    if (asked_) return *asked_;
+    asked_.emplace(Shares{bounds_.asked});
+    std::error_code none;
+    for (const auto& one : fs::directory_iterator{root_ / kMatters, none}) {
+        const auto said = read(kMatters, one.path().filename().string());
+        if (said.empty() || said.front().kind != openanet::kind::propose || is_open(said.front()) || std::ranges::any_of(said, [&](const Statement& s) { return system_.is_here(s.from); })) continue;
+        static_cast<void>(asked_->shares.put(said.front().digest, {}));
+        asked_->until.emplace(said.front().digest, said.front().until.value_or(0));
+    }
+    return *asked_;
+}
+
+// Whoever likes may propose something: what nobody here said a word to goes for what comes, that of whoever brought most first.
+Outcome<void> Keeper::take_proposal(const Statement& s, std::string_view from) {
+    auto&      held = asked();
+    const auto gone = held.shares.put(s.digest, std::string{from});
+    for (const auto& one : gone) {
+        std::error_code none;
+        held.until.erase(one);
+        if (one != s.digest) fs::remove(file(kMatters, one), none);
+    }
+    if (std::ranges::contains(gone, s.digest)) return no("there are as many proposals as are looked at");
+    held.until.emplace(s.digest, s.until.value_or(0));
+    return add(kMatters, s.digest, s);
 }
 
 Outcome<Took> Keeper::take_in_matter(const Statement& s, std::string_view from) {
@@ -413,6 +479,22 @@ Outcome<Took> Keeper::take_in_matter(const Statement& s, std::string_view from) 
         if (s.kind == openanet::kind::deliver && standing.state == openanet::State::delivered) return no("one delivery of a subject is looked at, at a time");
         if (s.kind == openanet::kind::deliver)
             if (const auto one = std::format("{}/{}", s.in, s.from); std::ranges::contains(deliveries_.put(one, std::string{from}), one)) return no("there are as many deliveries as are looked at");
+        // And all that others say in it has half of its room, so that whoever gives it can always say what is to be said.
+        const auto [at, first] = of_others_.try_emplace(s.in, Held{Shares{std::max<std::size_t>(1, bounds_.matter / 2)}, {}});
+        auto&      held        = at->second;
+        if (first) {
+            held.until.emplace(s.in, propose.until.value_or(0));
+            for (const auto& one : said)
+                if (one.from != propose.from) static_cast<void>(held.shares.put(one.digest, {}));
+        }
+        const auto gone = held.shares.put(s.digest, std::string{from});
+        if (std::ranges::contains(gone, s.digest)) return no("there is as much as is kept of what others say in it");
+        if (!gone.empty()) {
+            std::string text;
+            for (const auto& one : said)
+                if (!std::ranges::contains(gone, one.digest)) text += one.text();
+            if (!put(file(kMatters, s.in), text)) return no("it cannot be written");
+        }
     } else if (!is_open(propose) && s.from != propose.from && s.from != propose.to.front() && s.from != oself::text_in(propose.body, "arbiter")) {
         return no("whoever says it has no part in the matter");
     }
@@ -457,9 +539,9 @@ Outcome<Statement> Keeper::did(std::string_view subject, Json body, bool hidden,
 
 Outcome<std::string> Keeper::tell(std::string_view digest) const {
     const std::scoped_lock held{lock_};
-    auto text = os::fs::read(file(kTold, digest));
-    if (!openself::is_digest(digest) || !text) return no("nothing is kept of it here");
-    return std::move(*text);
+    if (openself::is_digest(digest))    // whoever did the work wrote what it is
+        if (auto text = os::fs::read(file(kTold, digest))) return std::move(*text);
+    return no("nothing is kept of it here");
 }
 
 Outcome<Statement> Keeper::attest(std::string_view subject, std::string_view work, std::string_view says, std::optional<openanet::Found> found) {
@@ -499,18 +581,16 @@ std::size_t Keeper::learn(const wipublic::Place& place) {
         for (auto& s : read(part, name)) have.insert(std::move(s.digest));
         std::string text = have.empty() ? std::string{} : os::fs::read(at).value_or(std::string{});
         std::size_t anew = 0;
-        for (const auto* s : these)
+        for (const auto* s : these) {
+            // Anybody may say something of one work: what was said first stays.
+            if (part == kAttests && text.size() >= bounds_.bytes) break;
             if (have.insert(s->digest).second) text += s->text(), ++anew;
-        std::error_code ignored;
-        fs::create_directories(at.parent_path(), ignored);
-        if (anew != 0 && os::fs::write_atomic(at, text)) out += anew;
+        }
+        if (anew != 0 && put(at, text)) out += anew;
     }
-    if (out != 0) forget_most_of_others();
-    for (const auto& [digest, text] : place.told) {
-        std::error_code ignored;
-        fs::create_directories(root_ / kTold, ignored);
-        if (oself::sha256(text) == digest) static_cast<void>(os::fs::write_atomic(file(kTold, digest), text));
-    }
+    for (const auto& [digest, text] : place.told)
+        if (oself::sha256(text) == digest) static_cast<void>(put(file(kTold, digest), text));
+    if (out != 0 || !place.told.empty()) forget_most_of_others();
     return out;
 }
 
@@ -524,17 +604,17 @@ void Keeper::forget_most_of_others() {
     };
     std::vector<One> all;
     std::uintmax_t   bytes = 0;
-    std::set<std::string, std::less<>> own;    // the works of those here
+    std::set<std::string, std::less<>> own;    // the works of those here, and what was told of them
     std::error_code  none;
-    for (const auto part : {kRecords, kAttests})
+    for (const auto part : {kRecords, kAttests, kTold})
         for (const auto& one : fs::directory_iterator{root_ / part, none}) {
             const auto name = one.path().filename().string();
             if (part == kRecords && system_.is_here(name)) {
-                for (auto& w : read(kRecords, name)) own.insert(std::move(w.digest));
+                for (auto& w : read(kRecords, name)) own.insert(oself::text_in(w.body, "of").value_or("")), own.insert(std::move(w.digest));
                 continue;
             }
             if (own.contains(name)) continue;
-            all.push_back({one.path(), one.last_write_time(none), one.file_size(none)});
+            all.push_back({one.path(), one.last_write_time(none), std::max<std::uintmax_t>(one.file_size(none), kLeast)});
             bytes += all.back().size;
         }
     std::ranges::sort(all, {}, &One::last);
@@ -585,7 +665,20 @@ wipublic::Place Keeper::place_of(std::string_view subject) const {
 
 void Keeper::forget_old() {
     const std::scoped_lock held{lock_};
-    board_.forget_old(system_.now());
+    const auto             now = system_.now();
+    board_.forget_old(now);
+    std::erase_if(of_others_, [&](const auto& one) { return one.second.until.begin()->second + kSeen < now; });
+    std::error_code none;
+    std::erase_if(asked().until, [&](const auto& one) {
+        const bool old = one.second + kSeen < now;
+        if (old) asked_->shares.drop(one.first), fs::remove(file(kMatters, one.first), none);
+        return old;
+    });
+    std::erase_if(hears_, [&](const auto& one) {
+        const bool old = one.second.until < now;
+        if (old) wanting_.drop(one.first), fs::remove(file(kHears, one.first), none);
+        return old;
+    });
     std::string text;
     for (const auto* task : board_.of_class({}, system_.now())) text += task->text();
     std::error_code ignored;
