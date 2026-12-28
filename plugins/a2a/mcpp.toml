@@ -1,0 +1,28 @@
+# oanet-a2a (README.md): a plugin of openanet, one image for every system.
+[package]
+namespace   = "luban"
+name        = "oanet-a2a"
+version     = "0.1.0"
+description = "Messages of A2A as what openanet says, and the other way: a plugin"
+license     = "Apache-2.0"
+repo        = "https://github.com/luban-os/oanet"
+
+[targets.oanet-a2a]
+kind = "shared"
+
+[build]
+sources = ["src/a2a.cppm", "src/provides.cpp"]
+
+[test]
+discover = ["tests/*.cpp"]
+
+[dependencies]
+nlohmann.json   = "3.12.0"
+openkal-plugin  = "0.10.2"
+openlifa.openanet-conversion = { git = "https://github.com/openlifa/openanet.git", rev = "3e998d10903a2b382792d2edf4db66d3a0cccd57" }
+
+[target.'cfg(os = "openkal")']
+platform = "openkal-platform@0.34.1"
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.6"
