@@ -19,10 +19,10 @@ discover = ["tests/*.cpp"]
 [dependencies]
 nlohmann.json   = "3.12.0"
 openkal-plugin  = "0.10.2"
-openlifa.openanet-conversion = { git = "https://github.com/openlifa/openanet.git", rev = "3e998d10903a2b382792d2edf4db66d3a0cccd57" }
+openlifa.openanet-conversion = "0.1.0"
 
 [target.'cfg(os = "openkal")']
-platform = "openkal-platform@0.34.1"
+platform = "openkal-platform@0.34.5"
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.6"
