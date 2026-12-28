@@ -591,7 +591,8 @@ std::size_t Keeper::learn(const wipublic::Place& place) {
             if (part == kAttests && text.size() >= bounds_.bytes) break;
             if (have.insert(s->digest).second) text += s->text(), ++anew;
         }
-        if (anew != 0 && put_to_stay(at, text)) out += anew;
+        // It lies beside the works and can be read there again. Only what was here before is not to be lost by it.
+        if (anew != 0 && (have.size() == anew ? put(at, text) : put_to_stay(at, text))) out += anew;
     }
     for (const auto& [digest, text] : place.told)
         if (oself::sha256(text) == digest) static_cast<void>(put(file(kTold, digest), text));
